@@ -8,7 +8,7 @@ import { FICHES } from './fiches.js';
 
 /* Version de l'app. À incrémenter à chaque publication, en gardant CACHE
    (dans sw.js) strictement identique : 'lift-cloud-' + VERSION. */
-const VERSION = 'v31';
+const VERSION = 'v32';
 
 /* ---------- utilitaires ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -193,7 +193,7 @@ const loadAnalysis = () => { try { return JSON.parse(localStorage.getItem('lift.
 const S = {
   tab: 'train', exercises: [], custom: [], workouts: [], routines: [], active: null,
   chat: [], facts: [], body: [], chatBusy: false, chatErr: '', chatDraft: '', chatImg: null, memoSug: [], bodyBusy: false, bodyMsg: '', bodyMetric: 'weight', sub: '', pm: 'dur',
-  prs: [], cal: { z: 'm', ref: Date.now() }, volZ: 7, jz: 'list', cz: 'chat', jq: '', jper: 'all', jopen: false, photos: [], cmpA: '', cmpB: '',
+  prs: [], cal: { z: 'm', ref: Date.now() }, volZ: 7, jz: 'list', cz: 'chat', liveCoach: false, jq: '', jper: 'all', jopen: false, photos: [], cmpA: '', cmpB: '',
   friends: [], shared: {}, sharedUnsubs: {}, inbox: [], friend: '', fr: { q: '', results: [], msg: '', busy: false },
   user: null, authReady: false, loading: false, setup: false, syncErr: '',
   auth: { mode: 'login', err: '', info: '', busy: false, email: '' }
@@ -875,6 +875,8 @@ function viewActive() {
   return `<section class="live"><div class="clock" id="clock">${clock(Date.now() - w.startedAt)}</div>
     <input class="wname" data-f="wname" value="${esc(w.name)}" aria-label="Nom de la séance" autocomplete="off">
     <button class="btn primary sm" data-act="finish">Terminer</button></section>
+    <button class="btn ghost livecoach-btn" data-act="livecoach">${S.liveCoach ? 'Masquer le coach' : '💬 Demander au coach'}</button>
+    ${S.liveCoach ? `<section class="livecoach">${viewChat(true)}</section>` : ''}
     ${w.entries.map(entryHtml).join('')}
     <button class="btn ghost" data-act="addex">+ Ajouter un exercice</button>
     <button class="btn danger-text" data-act="cancel">Annuler la séance</button>`;
@@ -2214,6 +2216,7 @@ document.addEventListener('click', async ev => {
     case 'avatar-pick': $('#avatarfile').click(); break;
     case 'avatar-del': cfg.avatar = ''; saveCfg(); closeSheet(); render(); schedulePush(true); break;
     case 'jz': S.jz = t.dataset.k; render(); window.scrollTo(0, 0); break;
+    case 'livecoach': S.liveCoach = !S.liveCoach; render(); break;
     case 'cz': S.cz = t.dataset.k; render(); window.scrollTo(0, 0); if (S.cz === 'chat') scrollEnd(); break;
     case 'toastx': $('#toast').classList.remove('on'); break;
     case 'gorev': $('#toast').classList.remove('on'); S.tab = 'coach'; S.cz = 'an'; S.sub = ''; render(); window.scrollTo(0, 0); break;
@@ -2406,7 +2409,7 @@ async function sendChat(textOverride) {
   if (!cfg.apiKey) { S.chatErr = 'Ajoute ta clé Gemini dans Profil → Réglages.'; render(); return; }
   const img = S.chatImg, um = { id: uid(), role: 'user', text: text || '(image envoyée)', img: !!img, ts: Date.now() };
   S.chat.push(um); put('chat', um);
-  S.chatDraft = ''; S.chatImg = null; S.chatBusy = true; S.chatErr = ''; S.memoSug = []; render(); scrollEnd();
+  S.chatDraft = ''; S.chatImg = null; S.chatBusy = true; S.chatErr = ''; S.memoSug = []; render(); if (!S.liveCoach) scrollEnd();
   try {
     const reply = await geminiCall({ system: CHAT_SYSTEM + '\n\nCONTEXTE :\n' + chatContext(), contents: chatContents(img), maxTokens: 4096 });
     const { clean, memos } = parseMemos(reply);
@@ -2414,17 +2417,17 @@ async function sendChat(textOverride) {
     S.chat.push(am); put('chat', am);
     S.memoSug = memos.filter(m => !S.facts.some(f => norm(f.text) === norm(m)));
   } catch (e) { S.chatErr = e.message; }
-  S.chatBusy = false; render(); scrollEnd();
+  S.chatBusy = false; render(); if (!S.liveCoach || S.tab !== 'train') scrollEnd();
 }
 
-function viewChat() {
+function viewChat(inline = false) {
   const msgs = S.chat.map(m => `<div class="msg ${m.role === 'model' ? 'ai' : 'me'}">${m.role === 'model' ? md(m.text) : esc(m.text).replace(/\n/g, '<br>')}${m.img ? '<div class="imgtag">📷 image envoyée (non conservée)</div>' : ''}</div>`).join('');
   const starters = ['Propose-moi un programme pour la semaine', 'Quels sont mes points faibles ?', 'Que manger avant et après l’entraînement ?'];
   const memo = S.memoSug.map((m, i) => `<div class="memo"><span>🧠 Retenir : « ${esc(m)} »</span><button class="btn sm primary" data-act="memo-yes" data-i="${i}">Retenir</button><button class="btn sm" data-act="memo-no" data-i="${i}">Non</button></div>`).join('');
   return `<div class="row chat-top"><button class="btn sm" data-act="memo-open">🧠 Mémoire (${S.facts.length})</button><button class="btn sm" data-act="chat-clear" ${S.chat.length ? '' : 'disabled'}>Effacer</button></div>
-  <div class="chat">${msgs || `<div class="muted chat-empty">Pose une question sur un exercice, un programme, la nutrition… Le coach connaît ton profil, tes séances et ta composition corporelle, et se souvient de la conversation.<div class="chips2" style="margin-top:12px">${starters.map(q => `<button class="sc" data-act="chat-ex" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`}
+  <div class="chat${inline ? ' inline' : ''}">${msgs || `<div class="muted chat-empty">Pose une question sur un exercice, un programme, la nutrition… Le coach connaît ton profil, tes séances et ta composition corporelle, et se souvient de la conversation.<div class="chips2" style="margin-top:12px">${starters.map(q => `<button class="sc" data-act="chat-ex" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`}
     ${S.chatBusy ? '<div class="msg ai"><div class="loading"><i></i>Le coach réfléchit…</div></div>' : ''}${memo}${S.chatErr ? `<div class="err">${esc(S.chatErr)}</div>` : ''}</div>
-  <div class="composer">${S.chatImg ? '<div class="attached">📷 Image jointe (envoyée à Gemini, non conservée) <button data-act="chat-rmimg">✕</button></div>' : ''}
+  <div class="composer${inline ? ' inline' : ''}">${S.chatImg ? '<div class="attached">📷 Image jointe (envoyée à Gemini, non conservée) <button data-act="chat-rmimg">✕</button></div>' : ''}
     <div class="cbar"><button class="x" data-act="chat-attach" aria-label="Joindre une image">📷</button><textarea id="chat-in" data-f="chat" rows="1" maxlength="2000" placeholder="Écris au coach…" aria-label="Message">${esc(S.chatDraft)}</textarea><button class="btn primary sm" data-act="chat-send" ${S.chatBusy ? 'disabled' : ''}>Envoyer</button></div></div>`;
 }
 
