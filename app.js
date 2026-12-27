@@ -8,7 +8,7 @@ import { FICHES } from './fiches.js';
 
 /* Version de l'app. À incrémenter à chaque publication, en gardant CACHE
    (dans sw.js) strictement identique : 'lift-cloud-' + VERSION. */
-const VERSION = 'v32';
+const VERSION = 'v33';
 
 /* ---------- utilitaires ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -1296,6 +1296,13 @@ function versionCard() {
 
 const SW = { cache: null, asked: false, nagged: false };
 let swReg = null;
+/* Les caches (CacheStorage) et les service workers sont partagés par TOUTE
+   l'origine hpmmm.github.io, pas seulement par /lift/. Une autre app hébergée
+   sur le même compte GitHub Pages y range les siens. On ne touche donc jamais
+   qu'aux caches préfixés « lift-cloud- » et qu'au service worker dont la
+   portée est celle de cette app. */
+const CACHE_PREFIX = 'lift-cloud-';
+const ownScope = () => { try { return new URL('./', location.href).href; } catch (e) { return ''; } };
 
 function swAsk() {
   try {
@@ -1317,12 +1324,12 @@ async function forceUpdate() {
   try {
     if (swReg) await swReg.unregister().catch(() => { });
     else if (navigator.serviceWorker) {
-      const rs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(rs.map(r => r.unregister().catch(() => { })));
+      const sc = ownScope(), rs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(rs.filter(r => r.scope === sc).map(r => r.unregister().catch(() => { })));
     }
   } catch (e) { }
   try {
-    if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); }
+    if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith(CACHE_PREFIX)).map(k => caches.delete(k))); }
   } catch (e) { }
   // Les données (séances, compte, clé) vivent dans IndexedDB / localStorage : rien n'est effacé ici.
   const u = location.origin + location.pathname + '?maj=' + Date.now();

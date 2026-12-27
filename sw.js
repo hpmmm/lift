@@ -1,5 +1,8 @@
 // Doit rester identique à VERSION dans app.js : 'lift-cloud-' + VERSION.
-const CACHE = 'lift-cloud-v32';
+// Le préfixe isole LIFT des autres apps du même domaine : le stockage des
+// caches est commun à toute l'origine, on ne supprime que ce qui est à nous.
+const CACHE_PREFIX = 'lift-cloud-';
+const CACHE = CACHE_PREFIX + 'v33';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'fiches.js', 'backend.js', 'firebase-config.js', 'firebase.js', 'manifest.webmanifest',
   'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-mask.png'
@@ -12,7 +15,7 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE && k.startsWith(CACHE_PREFIX)).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -29,7 +32,9 @@ self.addEventListener('message', e => {
 // Stale-while-revalidate pour les fichiers de l'app ; les appels Gemini (autre origine) ne passent pas par le cache.
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  // Même origine ET dans la portée de cette app : on ne met jamais en cache
+  // les fichiers d'une autre app installée sur le même domaine.
+  if (req.method !== 'GET' || !req.url.startsWith(self.registration.scope)) return;
   e.respondWith(
     caches.open(CACHE).then(async cache => {
       const hit = await cache.match(req, { ignoreSearch: true });
