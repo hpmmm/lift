@@ -2,7 +2,7 @@
 // Le préfixe isole LIFT des autres apps du même domaine : le stockage des
 // caches est commun à toute l'origine, on ne supprime que ce qui est à nous.
 const CACHE_PREFIX = 'lift-cloud-';
-const CACHE = CACHE_PREFIX + 'v33';
+const CACHE = CACHE_PREFIX + 'v34';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'fiches.js', 'backend.js', 'firebase-config.js', 'firebase.js', 'manifest.webmanifest',
   'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-mask.png'

@@ -8,7 +8,7 @@ import { FICHES } from './fiches.js';
 
 /* Version de l'app. À incrémenter à chaque publication, en gardant CACHE
    (dans sw.js) strictement identique : 'lift-cloud-' + VERSION. */
-const VERSION = 'v33';
+const VERSION = 'v34';
 
 /* ---------- utilitaires ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -801,6 +801,7 @@ function render() {
   }
   $('#app').innerHTML = `<header class="top"><div class="logo">${MARK}LIFT</div>${S.user && !S.loading ? sign : ''}</header><main>${body}</main>`;
   $('#tabs').innerHTML = !tabs ? '' : TABS.map(([k, l]) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-act="tab" data-t="${k}">${ICONS[k]}<span>${l}</span>${k === 'train' && S.active ? '<b class="dot"></b>' : ''}${k === 'friends' && friendBadge() ? `<i class="badge tb">${friendBadge()}</i>` : ''}</button>`).join('');
+  const lc = $('.livecoach .chat'); if (lc) lc.scrollTop = lc.scrollHeight; // dernier message visible
   window.scrollTo(0, y);
 }
 
@@ -2378,8 +2379,43 @@ function bodyLine(m) {
 }
 const bodyContext = (n = 3) => S.body.length ? `COMPOSITION CORPORELLE (mesures par impédancemétrie, approximatives : l'hydratation et l'heure les font varier) :\n${S.body.slice(-n).map(bodyLine).join('\n')}` : '';
 
+/* ---------- séance en cours, vue par le coach ----------
+   Exercice du moment = celui de la dernière série validée. S'il est terminé,
+   c'est le suivant dans l'ordre qui a encore des séries à faire. */
+function liveFocus(w) {
+  let cur = -1, t = 0;
+  w.entries.forEach((e, i) => e.sets.forEach(x => { if (x.done && (x.ts || 0) >= t) { t = x.ts || 0; cur = i; } }));
+  const todo = i => w.entries[i] && w.entries[i].sets.some(x => !x.done);
+  if (cur >= 0 && todo(cur)) return cur;
+  for (let i = cur + 1; i < w.entries.length; i++) if (todo(i)) return i;
+  for (let i = 0; i < w.entries.length; i++) if (todo(i)) return i;
+  return cur;
+}
+function liveContext() {
+  const w = S.active; if (!w) return '';
+  const f = liveFocus(w);
+  const lines = w.entries.map((e, i) => {
+    const wu = e.sets.filter(x => x.done && x.type === 'W' && x.r > 0), ws = workSets(e), left = e.sets.filter(x => !x.done && x.type !== 'W').length;
+    const h = exHistory(e.exId, w.startedAt), sg = suggest(e.exId), rr = restReal(e);
+    const past = h.slice(-3).reverse().map(o => `${fmtDate(o.t)} : ${o.sets.map(x => setTxt(x, e.exId, o.t)).join(', ')}`);
+    return `- ${i + 1}. ${exName(e.exId)} [${ex(e.exId)?.muscle || '?'}]${i === f ? ' ← EXERCICE DU MOMENT' : ''}${sidesOf(e.exId) > 1 ? ' (charge par côté)' : ''} : `
+      + (wu.length ? `échauffement ${wu.map(x => setTxt(x, e.exId, w.startedAt)).join(', ')} ; ` : '')
+      + (ws.length ? `séries faites ${ws.map(x => setTxt(x, e.exId, w.startedAt)).join(', ')}` : 'aucune série de travail faite')
+      + ` ; ${left} série(s) restante(s) ; repos visé ${restFor(e.exId)} s`
+      + (rr ? ` (intervalle réel médian ${Math.round(rr / 5) * 5} s)` : '')
+      + (sg ? ` ; objectif affiché par l'app : ${sg.w > 0 ? fmt(sg.w) + ' kg' : 'poids du corps'} × ${sg.r} (${sg.why})` : '')
+      + (past.length ? ` | séances précédentes : ${past.join(' ; ')}` : ' | jamais fait auparavant')
+      + (stagFor(e.exId) ? ' | PLATEAU : 3 séances sans record' : '')
+      + (e.note && e.note.trim() ? ` | commentaire : « ${e.note.trim().replace(/\s+/g, ' ')} »` : '');
+  });
+  const mu = f >= 0 ? ex(w.entries[f].exId)?.muscle : null, subs = mu ? subsFor(w.entries.map(e => e.exId).filter(id => ex(id)?.muscle === mu)) : '';
+  return `SÉANCE EN COURS, EN CE MOMENT MÊME (« ${w.name} », commencée il y a ${Math.max(0, Math.round((Date.now() - w.startedAt) / 60000))} min) :
+${lines.join('\n') || '- aucun exercice ajouté pour le moment'}
+${rest ? `L'utilisateur est en repos, il reste ${Math.max(0, Math.round((rest.end - Date.now()) / 1000))} s.\n` : ''}${subs ? `Exercices de remplacement disponibles dans l'app pour l'exercice du moment :\n${subs}\n` : ''}CONSIGNE : l'utilisateur est à la salle, entre deux séries. Sauf question clairement sans rapport, réponds sur cette séance, en commençant par la décision (charge × reps, exercice ou repos), en 80 mots maximum. « Cet exercice » ou « ma prochaine série » désigne l'exercice du moment. Cette séance n'est pas finie : ne la juge pas comme complète.`;
+}
+
 function chatContext() {
-  const parts = [profileLine(), historyLine()];
+  const parts = [profileLine(), historyLine(), liveContext()];
   if (S.facts.length) parts.push('MÉMOIRE (faits retenus sur l\'utilisateur) :\n' + S.facts.map(f => '- ' + f.text).join('\n'));
   const fw = finished();
   if (fw.length) {
@@ -2391,8 +2427,8 @@ function chatContext() {
   } else parts.push('ENTRAÎNEMENT : aucune séance enregistrée pour le moment.');
   if (fw.some(durOdd)) parts.push(DUR_NOTE);
   parts.push(bodyContext());
-  const fb = ficheBlock(fw.slice(-3).flatMap(w => w.entries.map(e => e.exId)), 8);
-  return parts.filter(Boolean).join('\n\n').slice(0, 9000) + (fb ? '\n\n' + fb : '');
+  const fb = ficheBlock([...(S.active ? S.active.entries.map(e => e.exId) : []), ...fw.slice(-3).flatMap(w => w.entries.map(e => e.exId))], 8);
+  return parts.filter(Boolean).join('\n\n').slice(0, S.active ? 14000 : 9000) + (fb ? '\n\n' + fb : '');
 }
 
 function parseMemos(t) {
@@ -2409,6 +2445,8 @@ function chatContents(img) {
   if (img && out.length) out[out.length - 1].parts.push({ inlineData: { mimeType: img.mime, data: img.data } });
   return out;
 }
+const chatEnd = () => { if (S.tab === 'coach') scrollEnd(); };
+const LIVE_Q = [['Prochaine série ?', 'Quelle charge et combien de reps pour ma prochaine série ?'], ['Remplacer l’exercice', 'Par quoi je peux remplacer l’exercice du moment ? La machine est prise.'], ['Je continue ou j’arrête ?', 'Vu mes séries, est-ce que je continue cet exercice ou je passe au suivant ?']];
 const scrollEnd = () => setTimeout(() => window.scrollTo(0, document.body.scrollHeight), 30);
 async function sendChat(textOverride) {
   const text = (textOverride != null ? textOverride : S.chatDraft || '').trim();
@@ -2416,7 +2454,7 @@ async function sendChat(textOverride) {
   if (!cfg.apiKey) { S.chatErr = 'Ajoute ta clé Gemini dans Profil → Réglages.'; render(); return; }
   const img = S.chatImg, um = { id: uid(), role: 'user', text: text || '(image envoyée)', img: !!img, ts: Date.now() };
   S.chat.push(um); put('chat', um);
-  S.chatDraft = ''; S.chatImg = null; S.chatBusy = true; S.chatErr = ''; S.memoSug = []; render(); if (!S.liveCoach) scrollEnd();
+  S.chatDraft = ''; S.chatImg = null; S.chatBusy = true; S.chatErr = ''; S.memoSug = []; render(); chatEnd();
   try {
     const reply = await geminiCall({ system: CHAT_SYSTEM + '\n\nCONTEXTE :\n' + chatContext(), contents: chatContents(img), maxTokens: 4096 });
     const { clean, memos } = parseMemos(reply);
@@ -2424,7 +2462,9 @@ async function sendChat(textOverride) {
     S.chat.push(am); put('chat', am);
     S.memoSug = memos.filter(m => !S.facts.some(f => norm(f.text) === norm(m)));
   } catch (e) { S.chatErr = e.message; }
-  S.chatBusy = false; render(); if (!S.liveCoach || S.tab !== 'train') scrollEnd();
+  S.chatBusy = false;
+  // Réponse reçue pendant la saisie d'une charge : on ne referme pas le clavier.
+  if (S.tab === 'train') renderSoft(); else { render(); chatEnd(); }
 }
 
 function viewChat(inline = false) {
@@ -2432,8 +2472,9 @@ function viewChat(inline = false) {
   const starters = ['Propose-moi un programme pour la semaine', 'Quels sont mes points faibles ?', 'Que manger avant et après l’entraînement ?'];
   const memo = S.memoSug.map((m, i) => `<div class="memo"><span>🧠 Retenir : « ${esc(m)} »</span><button class="btn sm primary" data-act="memo-yes" data-i="${i}">Retenir</button><button class="btn sm" data-act="memo-no" data-i="${i}">Non</button></div>`).join('');
   return `<div class="row chat-top"><button class="btn sm" data-act="memo-open">🧠 Mémoire (${S.facts.length})</button><button class="btn sm" data-act="chat-clear" ${S.chat.length ? '' : 'disabled'}>Effacer</button></div>
-  <div class="chat${inline ? ' inline' : ''}">${msgs || `<div class="muted chat-empty">Pose une question sur un exercice, un programme, la nutrition… Le coach connaît ton profil, tes séances et ta composition corporelle, et se souvient de la conversation.<div class="chips2" style="margin-top:12px">${starters.map(q => `<button class="sc" data-act="chat-ex" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`}
+  <div class="chat${inline ? ' inline' : ''}">${msgs || (inline ? '<div class="muted chat-empty">Le coach voit ta séance en direct : séries faites, charges, repos et historique de chaque exercice.</div>' : '') || `<div class="muted chat-empty">Pose une question sur un exercice, un programme, la nutrition… Le coach connaît ton profil, tes séances et ta composition corporelle, et se souvient de la conversation.<div class="chips2" style="margin-top:12px">${starters.map(q => `<button class="sc" data-act="chat-ex" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`}
     ${S.chatBusy ? '<div class="msg ai"><div class="loading"><i></i>Le coach réfléchit…</div></div>' : ''}${memo}${S.chatErr ? `<div class="err">${esc(S.chatErr)}</div>` : ''}</div>
+  ${inline ? `<div class="chips2 liveq">${LIVE_Q.map(([l, q]) => `<button class="sc" data-act="chat-ex" data-q="${esc(q)}" ${S.chatBusy ? 'disabled' : ''}>${l}</button>`).join('')}</div>` : ''}
   <div class="composer${inline ? ' inline' : ''}">${S.chatImg ? '<div class="attached">📷 Image jointe (envoyée à Gemini, non conservée) <button data-act="chat-rmimg">✕</button></div>' : ''}
     <div class="cbar"><button class="x" data-act="chat-attach" aria-label="Joindre une image">📷</button><textarea id="chat-in" data-f="chat" rows="1" maxlength="2000" placeholder="Écris au coach…" aria-label="Message">${esc(S.chatDraft)}</textarea><button class="btn primary sm" data-act="chat-send" ${S.chatBusy ? 'disabled' : ''}>Envoyer</button></div></div>`;
 }
